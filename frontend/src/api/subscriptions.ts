@@ -17,6 +17,8 @@ export interface SubscriptionSummary {
     group_id: number
     group_name: string
     status: string
+    five_hour_used_usd?: number
+    five_hour_limit_usd?: number
     daily_used_usd?: number
     daily_limit_usd?: number
     weekly_used_usd?: number
