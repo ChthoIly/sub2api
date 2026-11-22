@@ -2,6 +2,7 @@ package handler
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -105,7 +106,7 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 		}
 		return &decision
 	}
-	request := buildSecurityAuditRequestFromLegacy(apiKey, legacyInput, body, stage)
+	request := buildSecurityAuditRequest(c, apiKey, legacyInput, body, stage)
 	request.AccountID = legacyInput.AccountID
 	request.SkipLegacy = deferredLegacy
 	if isSecurityAuditWebSocketStage(request.Stage) {
@@ -168,6 +169,54 @@ func securityAuditWSTurn(c *gin.Context) (int, bool) {
 	}
 	turnNo, ok := turn.(int)
 	return turnNo, ok
+}
+
+// isOfficialClaudeCodeAuditRequest reuses the same strict Claude Code client
+// validation used by gateway access control. Some gateway entrypoints already
+// set the context flag; others (notably the OpenAI-compatible /v1/messages
+// path) reach the audit helper directly, so run validation once as a fallback.
+// Official Claude Code sub-requests (such as advisor consultations or Agent SDK
+// subagents) may omit metadata.user_id; for prompt-audit boilerplate stripping
+// only, accept requests that still carry the official CLI UA, required
+// Anthropic headers, and an official Claude Code system prompt without relaxing
+// gateway IsClaudeCodeClient access control.
+func isOfficialClaudeCodeAuditRequest(c *gin.Context, body []byte) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	if service.IsClaudeCodeClient(c.Request.Context()) {
+		return true
+	}
+	if !claudeCodeValidator.ValidateUserAgent(c.GetHeader("User-Agent")) {
+		return false
+	}
+	SetClaudeCodeClientContext(c, body, nil)
+	if service.IsClaudeCodeClient(c.Request.Context()) {
+		return true
+	}
+	return isOfficialClaudeCodeSubRequestForAudit(c, body)
+}
+
+func isOfficialClaudeCodeSubRequestForAudit(c *gin.Context, body []byte) bool {
+	if c == nil || c.Request == nil || len(body) == 0 {
+		return false
+	}
+	if c.GetHeader("X-App") == "" ||
+		c.GetHeader("anthropic-beta") == "" ||
+		c.GetHeader("anthropic-version") == "" {
+		return false
+	}
+	var bodyMap map[string]any
+	if err := json.Unmarshal(body, &bodyMap); err != nil {
+		return false
+	}
+	return claudeCodeValidator.IncludesClaudeCodeSystemPrompt(bodyMap)
+}
+
+func buildSecurityAuditRequest(c *gin.Context, apiKey *service.APIKey, legacy service.ContentModerationCheckInput, body []byte, stage string) securityaudit.Request {
+	request := buildSecurityAuditRequestFromLegacy(apiKey, legacy, body, stage)
+	request.OfficialClaudeCodeClient = isOfficialClaudeCodeAuditRequest(c, body)
+	return request
 }
 
 func buildSecurityAuditRequestFromLegacy(apiKey *service.APIKey, legacy service.ContentModerationCheckInput, body []byte, stage string) securityaudit.Request {
