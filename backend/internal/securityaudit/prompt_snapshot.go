@@ -630,7 +630,10 @@ func normalizedPromptSegments(values []promptSegment) []promptSegment {
 		// scanner sees them, so one embedded image cannot turn into hundreds of
 		// chunks racing the shared prompt-guard deadline. Text is never
 		// truncated here: everything the upstream receives is still audited.
-		value.text = sanitizePromptAuditText(strings.TrimSpace(text))
+		text = sanitizePromptAuditText(strings.TrimSpace(text))
+		// Fork addition on top of the upstream sanitizer: binary streams and
+		// remaining encoded blobs (PDF, hex, generic base64) are removed too.
+		value.text = sanitizeBinaryAndEncodedPayloads(text)
 		if value.text != "" {
 			normalized = append(normalized, value)
 		}
