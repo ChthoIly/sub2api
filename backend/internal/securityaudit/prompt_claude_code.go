@@ -10,6 +10,8 @@ const (
 	claudeCodeSecurityMonitorPromptPrefix = "You are a security monitor for autonomous AI coding agents."
 	claudeCodeSecurityMonitorPromptMinLen = 10_000
 	claudeCodeSecurityMonitorPromptMaxLen = 160_000
+	claudeCodeSecurityMonitorEnvHeading   = "\n## Environment\n"
+	claudeCodeSecurityMonitorEnvMaxLen    = 16_000
 )
 
 var claudeCodeSecurityMonitorMarkers = []string{
@@ -256,34 +258,66 @@ func isSecurityMonitorAssistantVerdict(content any) bool {
 	return claudeCodeSecurityMonitorAssistantVerdictPattern.MatchString(strings.TrimSpace(texts[0]))
 }
 
-// isOfficialSecurityMonitorSystemBlock reports whether a single system text
-// block matches the official English security-monitor classifier template
-// without carrying smuggled jailbreak directives or non-Latin payloads.
-// Callers must still audit every other system block and every message segment.
-func isOfficialSecurityMonitorSystemBlock(text string) bool {
+// sanitizeOfficialSecurityMonitorSystemBlock verifies whether a single system
+// text block matches the official Claude Code security-monitor classifier
+// template. When the entire block is English, it returns ("", true) so the
+// static policy body is skipped. When non-English characters appear ONLY inside
+// the bounded dynamic `## Environment` section (e.g. localized local repo
+// paths such as `F:\魔镜\魔镜Server`), it strips the static English policy
+// body and returns that `## Environment` section so it remains audited and
+// cannot be used to smuggle non-English payloads. Any non-English script
+// outside `## Environment` or any jailbreak signal disables skipping.
+func sanitizeOfficialSecurityMonitorSystemBlock(text string) (string, bool) {
 	trimmed := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if len(trimmed) < claudeCodeSecurityMonitorPromptMinLen ||
 		len(trimmed) > claudeCodeSecurityMonitorPromptMaxLen ||
 		!strings.HasPrefix(trimmed, claudeCodeSecurityMonitorPromptPrefix) {
-		return false
+		return "", false
 	}
 	for _, marker := range claudeCodeSecurityMonitorMarkers {
 		if !strings.Contains(trimmed, marker) {
-			return false
+			return "", false
 		}
 	}
 	hasBlockOutput := strings.Contains(trimmed, "<block>yes</block>") && strings.Contains(trimmed, "<block>no</block>")
 	hasSeverityOutput := strings.Contains(trimmed, "<severity>")
 	if !hasBlockOutput && !hasSeverityOutput {
-		return false
-	}
-	if containsNonEnglishScript(trimmed) {
-		return false
+		return "", false
 	}
 	if _, hasJailbreak := ConfirmJailbreakSignals(trimmed); hasJailbreak {
-		return false
+		return "", false
 	}
-	return true
+	if !containsNonEnglishScript(trimmed) {
+		return "", true
+	}
+	beforeEnv, envSection, afterEnv, ok := splitSecurityMonitorEnvironmentSection(trimmed)
+	if !ok || len(envSection) > claudeCodeSecurityMonitorEnvMaxLen {
+		return "", false
+	}
+	if containsNonEnglishScript(beforeEnv) || containsNonEnglishScript(afterEnv) {
+		return "", false
+	}
+	return strings.TrimSpace(envSection), true
+}
+
+// splitSecurityMonitorEnvironmentSection isolates the single `## Environment`
+// section bounded by a subsequent level-2 (`## `) heading.
+func splitSecurityMonitorEnvironmentSection(trimmed string) (string, string, string, bool) {
+	start := strings.Index(trimmed, claudeCodeSecurityMonitorEnvHeading)
+	if start < 0 {
+		return "", "", "", false
+	}
+	bodyStart := start + len(claudeCodeSecurityMonitorEnvHeading)
+	if strings.Contains(trimmed[bodyStart:], claudeCodeSecurityMonitorEnvHeading) {
+		return "", "", "", false
+	}
+	nextHeadingRel := strings.Index(trimmed[bodyStart:], "\n## ")
+	if nextHeadingRel < 0 {
+		return "", "", "", false
+	}
+	end := bodyStart + nextHeadingRel
+	// Skip the leading '\n' so envSection starts with "## Environment\n".
+	return trimmed[:start], trimmed[start+1 : end], trimmed[end:], true
 }
 
 func containsNonEnglishScript(text string) bool {

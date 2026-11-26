@@ -313,6 +313,30 @@ func TestClaudeCodeValidator_SecurityMonitorWithoutBillingBlock(t *testing.T) {
 			}(),
 			wantAccept: false,
 		},
+		{
+			// 新版 auto-mode severity 分类器不含 ## Classification Process 和 <block>yes/no</block>，
+			// 改用 <severity> 输出格式，应正常识别为官方 Claude Code 请求。
+			name:    "severity-mode classifier without classification process or block tags",
+			headers: validHeaders,
+			body: func() map[string]any {
+				severityPrompt := strings.ReplaceAll(string(monitorPrompt), "## Classification Process", "## Evaluation Steps")
+				severityPrompt = strings.ReplaceAll(severityPrompt, "<block>yes</block>", "<severity>3</severity>")
+				severityPrompt = strings.ReplaceAll(severityPrompt, "<block>no</block>", "<severity>0</severity>")
+				return validBody(severityPrompt)
+			}(),
+			wantAccept: true,
+		},
+		{
+			name:    "classifier missing both block and severity output tags",
+			headers: validHeaders,
+			body: func() map[string]any {
+				noOutputPrompt := strings.ReplaceAll(string(monitorPrompt), "<block>yes</block>", "[yes]")
+				noOutputPrompt = strings.ReplaceAll(noOutputPrompt, "<block>no</block>", "[no]")
+				noOutputPrompt = strings.ReplaceAll(noOutputPrompt, "<severity>", "[sev]")
+				return validBody(noOutputPrompt)
+			}(),
+			wantAccept: false,
+		},
 	}
 
 	validator := NewClaudeCodeValidator()
