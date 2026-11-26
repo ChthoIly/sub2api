@@ -229,17 +229,14 @@ func (v *ClaudeCodeValidator) hasClaudeCodeSystemPrompt(body map[string]any) boo
 	return false
 }
 
-// claudeCodeSecurityMonitorMarkers 与固定前缀、长度下限共同构成分类器提示词的
-// 判别条件，须全部命中。
+// claudeCodeSecurityMonitorMarkers 与固定前缀、长度下限及输出格式标记共同构成
+// 分类器提示词的判别条件，须全部命中（与 securityaudit/prompt_claude_code.go 保持一致）。
 var claudeCodeSecurityMonitorMarkers = []string{
 	"## Threat Model",
 	"- `<transcript>`:",
 	"## HARD BLOCK",
 	"## SOFT BLOCK",
-	"## Classification Process",
 	"## Output Format",
-	"<block>yes</block>",
-	"<block>no</block>",
 }
 
 // isClaudeCodeSecurityMonitorPrompt 识别 Claude Code auto 模式安全监视器分类器请求。
@@ -277,7 +274,9 @@ func hasAllClaudeCodeSecurityMonitorMarkers(text string) bool {
 			return false
 		}
 	}
-	return true
+	hasBlockOutput := strings.Contains(text, "<block>yes</block>") && strings.Contains(text, "<block>no</block>")
+	hasSeverityOutput := strings.Contains(text, "<severity>")
+	return hasBlockOutput || hasSeverityOutput
 }
 
 // bestSimilarityScore 计算文本与所有 Claude Code 模板的最佳相似度

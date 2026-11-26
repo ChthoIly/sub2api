@@ -257,15 +257,22 @@ func extractInstructions(value any) []promptSegment {
 func extractAnthropicSystem(value any, officialClaudeCode, allowSecurityMonitorBlock bool) []promptSegment {
 	texts := anthropicSystemTexts(value)
 	if allowSecurityMonitorBlock && len(texts) > 0 {
-		// Skip at most the single verified English classifier system block on a
-		// single-turn security-monitor request. Any additional system blocks (or a
-		// tampered monitor block carrying smuggled directives) remain audited.
+		// Skip at most the single verified classifier system block on a
+		// security-monitor request. If the official template carries localized
+		// non-English text inside its dynamic ## Environment section, retain only
+		// that bounded section for auditing while dropping the static policy body.
+		// Any additional system blocks or tampered monitor blocks remain audited.
 		filtered := make([]string, 0, len(texts))
 		skippedOne := false
 		for _, text := range texts {
-			if !skippedOne && isOfficialSecurityMonitorSystemBlock(text) {
-				skippedOne = true
-				continue
+			if !skippedOne {
+				if retained, ok := sanitizeOfficialSecurityMonitorSystemBlock(text); ok {
+					skippedOne = true
+					if retained != "" {
+						filtered = append(filtered, retained)
+					}
+					continue
+				}
 			}
 			filtered = append(filtered, text)
 		}

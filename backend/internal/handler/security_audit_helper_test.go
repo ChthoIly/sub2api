@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -263,4 +265,43 @@ func TestBuildSecurityAuditRequestCarriesOfficialClaudeCodeFlag(t *testing.T) {
 	legacy = buildContentModerationInput(nonCLI, nil, middleware2.AuthSubject{UserID: 7}, "anthropic_messages", "claude-sonnet-4-5", body)
 	request = buildSecurityAuditRequest(nonCLI, nil, legacy, body, "http")
 	require.False(t, request.OfficialClaudeCodeClient)
+}
+
+func TestBuildSecurityAuditRequestRecognizesSeveritySecurityMonitorWithoutBillingBlock(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	severityMonitor := "You are a security monitor for autonomous AI coding agents.\n\n" +
+		"## Threat Model\n- `<transcript>`: context\n" +
+		"## Environment\n- **Source control**: Only F:\\魔镜\\魔镜Server\n" +
+		"## Definitions\n" + strings.Repeat("Security policy specification line.\n", 350) +
+		"\n## HARD BLOCK\n## SOFT BLOCK\n## Output Format\nRespond with <severity>N</severity> ONLY.\n"
+	body, err := json.Marshal(map[string]any{
+		"model":  "claude-opus-5-5",
+		"system": []map[string]any{{"type": "text", "text": severityMonitor}},
+		"metadata": map[string]any{
+			"user_id": `{"device_id":"2572dd5b8b7295263edb82ea2c1bab407dd8d8405243e3aa19fc0dc5002bf1fc","account_uuid":"","session_id":"03ffdc5a-33a1-4e85-bc66-551523eea7a8"}`,
+		},
+		"messages": []map[string]any{
+			{"role": "user", "content": "Stage 1 does NOT apply user intent or ALLOW exceptions — stage 2 will handle those.\n<transcript>user: check status</transcript>"},
+		},
+	})
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Request.Header.Set("User-Agent", "claude-cli/2.1.325 (external, cli)")
+	c.Request.Header.Set("X-App", "cli")
+	c.Request.Header.Set("anthropic-beta", "claude-code-20250219")
+	c.Request.Header.Set("anthropic-version", "2023-06-01")
+
+	legacy := buildContentModerationInput(c, nil, middleware2.AuthSubject{UserID: 8}, "anthropic_messages", "claude-opus-5-5", body)
+	request := buildSecurityAuditRequest(c, nil, legacy, body, "http")
+	require.True(t, request.OfficialClaudeCodeClient)
+
+	snapshot, err := securityaudit.ExtractPromptSnapshot(request)
+	require.NoError(t, err)
+	require.NotContains(t, snapshot.ScanText, "You are a security monitor for autonomous AI coding agents.")
+	require.NotContains(t, snapshot.ScanText, "## Definitions")
+	require.Contains(t, snapshot.ScanText, "F:\\魔镜\\魔镜Server")
+	require.Contains(t, snapshot.ScanText, "user: check status")
 }
