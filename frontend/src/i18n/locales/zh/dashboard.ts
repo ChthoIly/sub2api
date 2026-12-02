@@ -341,6 +341,29 @@ export default {
 
   // Usage
   usage: {
+    heatmap: {
+      title: '每天每小时使用金额',
+      description: '按实际扣费（actual_cost）汇总请求金额，所有金额单位均为 USD。',
+      timezone: '时区',
+      totalCost: '合计金额',
+      actualCostUsd: '实际扣费（USD）',
+      totalRequests: '请求数',
+      activeDays: '有使用天数',
+      daysUnit: '共 {count} 天',
+      peakHour: '金额最高时段',
+      noPeak: '暂无高峰',
+      hourlyTitle: '小时热力图',
+      low: '低',
+      high: '高',
+      hourAxis: '小时（{timezone}）',
+      dailyTotals: '每日合计',
+      requestsUnit: '{count} 条记录',
+      noData: '所选范围内没有用量数据',
+      noDataHint: '调整时间范围或筛选条件后重试。',
+      loadFailed: '加载使用金额热力图失败',
+      retry: '重试',
+      cellTooltip: '{date} {hour}:00 · {requests} 条 · {cost}'
+    },
     title: '使用记录',
     description: '查看和分析您的 API 使用历史',
     costDetails: '费用明细',
