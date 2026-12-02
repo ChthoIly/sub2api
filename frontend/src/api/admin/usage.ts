@@ -6,6 +6,7 @@
 import { apiClient } from '../client'
 import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
 import type { EndpointStat } from '@/types'
+import type { AdminUsageHeatmapParams, UsageHeatmapResponse } from '@/types/usageHeatmap'
 
 // ==================== Types ====================
 
@@ -139,6 +140,15 @@ export async function getStats(params: {
 }
 
 /**
+ * Get an admin-scoped timezone-aware daily/hourly actual-cost heatmap.
+ * The selected user_id/account_id are optional filters and remain admin-only.
+ */
+export async function getHeatmap(params: AdminUsageHeatmapParams): Promise<UsageHeatmapResponse> {
+  const { data } = await apiClient.get<UsageHeatmapResponse>('/admin/usage/heatmap', { params })
+  return data
+}
+
+/**
  * Search users by email keyword (admin only)
  * @param keyword - Email keyword to search
  * @returns List of matching users (max 30)
@@ -210,6 +220,7 @@ export async function cancelCleanupTask(taskId: number): Promise<{ id: number; s
 export const adminUsageAPI = {
   list,
   getStats,
+  getHeatmap,
   searchUsers,
   searchApiKeys,
   listCleanupTasks,

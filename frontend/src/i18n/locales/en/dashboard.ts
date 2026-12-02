@@ -336,6 +336,29 @@ export default {
 
   // Usage
   usage: {
+    heatmap: {
+      title: 'Daily and Hourly Usage Amount',
+      description: 'Request amounts aggregated from actual_cost. Every monetary value is in USD.',
+      timezone: 'Timezone',
+      totalCost: 'Total Cost',
+      actualCostUsd: 'Actual cost (USD)',
+      totalRequests: 'Requests',
+      activeDays: 'Active Days',
+      daysUnit: '{count} days total',
+      peakHour: 'Peak Hour',
+      noPeak: 'No peak',
+      hourlyTitle: 'Hourly Heatmap',
+      low: 'Low',
+      high: 'High',
+      hourAxis: 'Hour ({timezone})',
+      dailyTotals: 'Daily Totals',
+      requestsUnit: '{count} records',
+      noData: 'No usage data in the selected range',
+      noDataHint: 'Adjust the date range or filters and try again.',
+      loadFailed: 'Failed to load the usage amount heatmap',
+      retry: 'Retry',
+      cellTooltip: '{date} {hour}:00 · {requests} records · {cost}'
+    },
     title: 'Usage Records',
     description: 'View and analyze your API usage history',
     costDetails: 'Cost Breakdown',

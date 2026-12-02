@@ -17,6 +17,7 @@ import type {
   UserErrorRequestDetail,
   UserErrorListParams
 } from '@/types'
+import type { UsageHeatmapParams, UsageHeatmapResponse } from '@/types/usageHeatmap'
 
 // ==================== Dashboard Types ====================
 
@@ -322,6 +323,20 @@ export async function getDashboardSnapshotV2(
   return data
 }
 
+/**
+ * Get the current user's timezone-aware daily/hourly actual-cost heatmap.
+ * The backend derives the user ID from the authenticated session; no identity
+ * selector is sent by this client, and submitting one is rejected server-side.
+ */
+export async function getDashboardHeatmap(
+  params?: UsageHeatmapParams
+): Promise<UsageHeatmapResponse> {
+  const { data } = await apiClient.get<UsageHeatmapResponse>('/usage/dashboard/heatmap', {
+    params
+  })
+  return data
+}
+
 export interface BatchApiKeyUsageStats {
   api_key_id: number
   today_actual_cost: number
@@ -383,6 +398,7 @@ export const usageAPI = {
   getDashboardModels,
   getMyApiKeyDailyUsage,
   getDashboardSnapshotV2,
+  getDashboardHeatmap,
   getDashboardApiKeysUsage,
   // Error requests
   listMyErrorRequests,

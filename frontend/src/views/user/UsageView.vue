@@ -69,6 +69,12 @@
           />
           <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
         </div>
+        <UsageHeatmapChart
+          :data="heatmapData"
+          :loading="heatmapLoading"
+          :error="heatmapError"
+          @retry="loadHeatmapData"
+        />
       </div>
 
       <div class="card p-6">
@@ -239,6 +245,7 @@ import ModelDistributionChart from '@/components/charts/ModelDistributionChart.v
 import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
+import UsageHeatmapChart from '@/components/charts/UsageHeatmapChart.vue'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -258,6 +265,7 @@ import type {
   UserErrorRequest,
 } from '@/types'
 import type { Column } from '@/components/common/types'
+import type { UsageHeatmapResponse } from '@/types/usageHeatmap'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
 const { t } = useI18n()
@@ -274,6 +282,9 @@ const groupStats = ref<GroupStat[]>([])
 const inboundEndpointStats = ref<EndpointStat[]>([])
 const upstreamEndpointStats = ref<EndpointStat[]>([])
 const endpointPathStats = ref<EndpointStat[]>([])
+const heatmapData = ref<UsageHeatmapResponse | null>(null)
+const heatmapLoading = ref(false)
+const heatmapError = ref('')
 
 const loading = ref(false)
 const chartsLoading = ref(false)
@@ -333,6 +344,7 @@ const applyErrorFilters = () => {
 
 let abortController: AbortController | null = null
 let chartReqSeq = 0
+let heatmapReqSeq = 0
 let statsReqSeq = 0
 let errorReqSeq = 0
 let modelStatsReqSeq = 0
@@ -513,6 +525,30 @@ const loadModelStats = async () => {
   }
 }
 
+const getBrowserTimezone = (): string => {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+const loadHeatmapData = async () => {
+  const seq = ++heatmapReqSeq
+  heatmapLoading.value = true
+  heatmapError.value = ''
+  try {
+    const result = await usageAPI.getDashboardHeatmap({
+      ...normalizedFilters.value,
+      timezone: getBrowserTimezone(),
+    })
+    if (seq !== heatmapReqSeq) return
+    heatmapData.value = result
+  } catch (error: any) {
+    if (seq !== heatmapReqSeq) return
+    heatmapData.value = null
+    heatmapError.value = error?.response?.data?.message || error?.message || String(error)
+  } finally {
+    if (seq === heatmapReqSeq) heatmapLoading.value = false
+  }
+}
+
 const loadChartData = async () => {
   const seq = ++chartReqSeq
   chartsLoading.value = true
@@ -553,6 +589,7 @@ const applyFilters = () => {
   void loadStats()
   void loadModelStats()
   void loadChartData()
+  void loadHeatmapData()
   resetErrorRows()
 }
 
@@ -561,6 +598,7 @@ const refreshData = () => {
   void loadStats()
   void loadModelStats()
   void loadChartData()
+  void loadHeatmapData()
   if (activeTab.value === 'errors') void loadErrors()
 }
 
