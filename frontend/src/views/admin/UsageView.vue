@@ -63,6 +63,12 @@
           />
           <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
         </div>
+        <UsageHeatmapChart
+          :data="heatmapData"
+          :loading="heatmapLoading"
+          :error="heatmapError"
+          @retry="loadHeatmapData"
+        />
       </div>
       <!-- 明细区：tab 栏 + 筛选 + 内容收进同一张卡片，消除割裂感 -->
       <div class="card">
@@ -202,7 +208,9 @@ import OpsErrorLogTable from '@/views/admin/ops/components/OpsErrorLogTable.vue'
 import OpsErrorDetailModal from '@/views/admin/ops/components/OpsErrorDetailModal.vue'
 import { listErrorLogs } from '@/api/admin/ops'
 import type { OpsErrorLog } from '@/api/admin/ops'
+import type { UsageHeatmapResponse } from '@/types/usageHeatmap'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'; import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'; import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
+import UsageHeatmapChart from '@/components/charts/UsageHeatmapChart.vue'
 import EndpointDistributionChart from '@/components/charts/EndpointDistributionChart.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { AdminUsageLog, TrendDataPoint, ModelStat, GroupStat, EndpointStat, AdminUser } from '@/types'; import type { AdminUsageStatsResponse, AdminUsageQueryParams } from '@/api/admin/usage'
@@ -214,7 +222,7 @@ type EndpointSource = 'inbound' | 'upstream' | 'path'
 type ModelDistributionSource = 'requested' | 'upstream' | 'mapping'
 const route = useRoute()
 const usageStats = ref<AdminUsageStatsResponse | null>(null); const usageLogs = ref<AdminUsageLog[]>([]); const loading = ref(false); const exporting = ref(false)
-const trendData = ref<TrendDataPoint[]>([]); const requestedModelStats = ref<ModelStat[]>([]); const upstreamModelStats = ref<ModelStat[]>([]); const mappingModelStats = ref<ModelStat[]>([]); const groupStats = ref<GroupStat[]>([]); const chartsLoading = ref(false); const modelStatsLoading = ref(false); const granularity = ref<'day' | 'hour'>('hour')
+const trendData = ref<TrendDataPoint[]>([]); const requestedModelStats = ref<ModelStat[]>([]); const upstreamModelStats = ref<ModelStat[]>([]); const mappingModelStats = ref<ModelStat[]>([]); const groupStats = ref<GroupStat[]>([]); const chartsLoading = ref(false); const heatmapData = ref<UsageHeatmapResponse | null>(null); const heatmapLoading = ref(false); const heatmapError = ref(''); const modelStatsLoading = ref(false); const granularity = ref<'day' | 'hour'>('hour')
 const modelDistributionMetric = ref<DistributionMetric>('tokens')
 const modelDistributionSource = ref<ModelDistributionSource>('requested')
 const loadedModelSources = reactive<Record<ModelDistributionSource, boolean>>({
@@ -233,6 +241,7 @@ let abortController: AbortController | null = null; let exportAbortController: A
 let chartReqSeq = 0
 let statsReqSeq = 0
 let modelStatsReqSeq = 0
+let heatmapReqSeq = 0
 const exportProgress = reactive({ show: false, progress: 0, current: 0, total: 0, estimatedTime: '' })
 const cleanupDialogVisible = ref(false)
 // Balance history modal state
@@ -486,6 +495,44 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
   }
 }
 
+const getBrowserTimezone = (): string => {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+const loadHeatmapData = async () => {
+  const seq = ++heatmapReqSeq
+  heatmapLoading.value = true
+  heatmapError.value = ''
+  try {
+    const requestType = filters.value.request_type
+    const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
+    const result = await adminAPI.usage.getHeatmap({
+      start_date: filters.value.start_date || startDate.value,
+      end_date: filters.value.end_date || endDate.value,
+      timezone: getBrowserTimezone(),
+      user_id: filters.value.user_id,
+      account_id: filters.value.account_id,
+      api_key_id: filters.value.api_key_id,
+      group_id: filters.value.group_id,
+      model: filters.value.model,
+      request_type: requestType,
+      stream: legacyStream === null ? undefined : legacyStream,
+      native_compaction_v2: filters.value.native_compaction_v2,
+      billing_type: filters.value.billing_type,
+      billing_mode: filters.value.billing_mode || undefined,
+      upstream_model_mismatch: filters.value.upstream_model_mismatch,
+    })
+    if (seq !== heatmapReqSeq) return
+    heatmapData.value = result
+  } catch (error: any) {
+    if (seq !== heatmapReqSeq) return
+    heatmapData.value = null
+    heatmapError.value = error?.response?.data?.message || error?.message || String(error)
+  } finally {
+    if (seq === heatmapReqSeq) heatmapLoading.value = false
+  }
+}
+
 const loadChartData = async () => {
   const seq = ++chartReqSeq
   chartsLoading.value = true
@@ -524,6 +571,7 @@ const applyFilters = () => {
   loadStats()
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
+  loadHeatmapData()
   errPage.value = 1
   if (activeTab.value === 'errors') {
     loadAdminErrors()
@@ -537,6 +585,7 @@ const refreshData = () => {
   loadStats(true)
   loadModelStats(modelDistributionSource.value, true)
   loadChartData()
+  loadHeatmapData()
   if (activeTab.value === 'errors') loadAdminErrors()
   if (rankingMounted.value) rankingRef.value?.reload()
 }
@@ -875,6 +924,7 @@ onMounted(() => {
   loadModelStats(modelDistributionSource.value, true)
   window.setTimeout(() => {
     void loadChartData()
+    void loadHeatmapData()
   }, 120)
   loadSavedColumns()
   loadSavedErrColumns()

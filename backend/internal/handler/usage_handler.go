@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -757,4 +758,68 @@ func (h *UsageHandler) GetMyAPIKeyDailyUsage(c *gin.Context) {
 		"start_date": startTime.Format("2006-01-02"),
 		"end_date":   endTime.AddDate(0, 0, -1).Format("2006-01-02"),
 	})
+}
+
+// DashboardHeatmap returns a timezone-aware actual-cost heatmap for the current
+// user only. Identity override params are rejected before the repository is
+// reached, and the service overwrites identity filters again as defense in
+// depth.
+// GET /api/v1/usage/dashboard/heatmap
+func (h *UsageHandler) DashboardHeatmap(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+
+	// User-scoped analytics must never accept a caller-provided identity scope.
+	for _, key := range []string{"user_id", "account_id"} {
+		if strings.TrimSpace(c.Query(key)) != "" {
+			response.Forbidden(c, "User-scoped heatmap does not accept identity filters")
+			return
+		}
+	}
+
+	parsed, ok := h.parseUserUsageFilters(c, true)
+	if !ok {
+		return
+	}
+
+	timezoneName := resolveUserUsageHeatmapTimezone(c.Query("timezone"))
+	result, err := h.usageService.GetUserUsageHeatmap(c.Request.Context(), subject.UserID, usagestats.UsageHeatmapQuery{
+		StartTime: parsed.StartTime,
+		EndTime:   parsed.EndTime,
+		Timezone:  timezoneName,
+		Filters:   parsed.Filters,
+	})
+	if err != nil {
+		if errors.Is(err, service.ErrUsageHeatmapRange) {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		if errors.Is(err, service.ErrUsageHeatmapUnsupported) {
+			response.Error(c, http.StatusInternalServerError, "Usage heatmap is not supported")
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to get usage heatmap")
+		return
+	}
+
+	response.Success(c, result)
+}
+
+func resolveUserUsageHeatmapTimezone(raw string) string {
+	timezoneName := strings.TrimSpace(raw)
+	if timezoneName != "" {
+		if _, err := time.LoadLocation(timezoneName); err == nil {
+			return timezoneName
+		}
+	}
+	fallback := strings.TrimSpace(timezone.Name())
+	if fallback != "" {
+		if _, err := time.LoadLocation(fallback); err == nil {
+			return fallback
+		}
+	}
+	return "UTC"
 }
