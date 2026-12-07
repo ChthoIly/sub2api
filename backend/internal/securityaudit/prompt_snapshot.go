@@ -91,8 +91,12 @@ func extractProtocolSegments(req Request, document any) []promptSegment {
 		if req.OfficialClaudeCodeClient {
 			messageSegments = sanitizeOfficialClaudeCodeSegments(messageSegments)
 		}
-		skipMonitorSystemBlock := req.OfficialClaudeCodeClient && isClaudeCodeSecurityMonitorUserFrame(root)
-		systemSegments := extractAnthropicSystem(root["system"], req.OfficialClaudeCodeClient, skipMonitorSystemBlock)
+		userFrameOK := isClaudeCodeSecurityMonitorUserFrame(root)
+		messageCount := anthropicMessageCount(root)
+		systemSegments, strippedMonitor := extractAnthropicSystemWithDiag(req, root["system"], req.OfficialClaudeCodeClient, userFrameOK, messageCount)
+		if strippedMonitor {
+			messageSegments = stripSecurityMonitorClosingSegments(messageSegments)
+		}
 		return append(systemSegments, messageSegments...)
 	case "gemini", "gemini_generate_content":
 		return extractGeminiRoot(root)
@@ -255,7 +259,14 @@ func extractInstructions(value any) []promptSegment {
 }
 
 func extractAnthropicSystem(value any, officialClaudeCode, allowSecurityMonitorBlock bool) []promptSegment {
+	segments, _ := extractAnthropicSystemWithDiag(Request{}, value, officialClaudeCode, allowSecurityMonitorBlock, 0)
+	return segments
+}
+
+func extractAnthropicSystemWithDiag(req Request, value any, officialClaudeCode, userFrameOK bool, messageCount int) ([]promptSegment, bool) {
 	texts := anthropicSystemTexts(value)
+	allowSecurityMonitorBlock := officialClaudeCode && userFrameOK
+	skippedOne := false
 	if allowSecurityMonitorBlock && len(texts) > 0 {
 		// Skip at most the single verified classifier system block on a
 		// security-monitor request. If the official template carries localized
@@ -263,20 +274,29 @@ func extractAnthropicSystem(value any, officialClaudeCode, allowSecurityMonitorB
 		// that bounded section for auditing while dropping the static policy body.
 		// Any additional system blocks or tampered monitor blocks remain audited.
 		filtered := make([]string, 0, len(texts))
-		skippedOne := false
 		for _, text := range texts {
 			if !skippedOne {
-				if retained, ok := sanitizeOfficialSecurityMonitorSystemBlock(text); ok {
+				retained, ok, rejectReason, envLen := evaluateOfficialSecurityMonitorSystemBlock(text)
+				if ok {
 					skippedOne = true
 					if retained != "" {
 						filtered = append(filtered, retained)
 					}
 					continue
 				}
+				if rejectReason != "" && rejectReason != "prefix_mismatch" {
+					logSecurityMonitorSkipRejected(req, officialClaudeCode, userFrameOK, rejectReason, len(strings.TrimSpace(text)), envLen, messageCount)
+				}
 			}
 			filtered = append(filtered, text)
 		}
 		texts = filtered
+	} else if sysChars, hasMonitorPrefix := findSecurityMonitorSystemPrefixLength(texts); hasMonitorPrefix {
+		rejectReason := "user_frame_mismatch"
+		if !officialClaudeCode {
+			rejectReason = "not_official_client"
+		}
+		logSecurityMonitorSkipRejected(req, officialClaudeCode, userFrameOK, rejectReason, sysChars, 0, messageCount)
 	}
 	segments := systemPromptSegments(texts)
 	if officialClaudeCode {
@@ -287,7 +307,28 @@ func extractAnthropicSystem(value any, officialClaudeCode, allowSecurityMonitorB
 		// smuggle violating content in a plain system block past the scanner.
 		segments = sanitizeOfficialClaudeCodeSegments(segments)
 	}
-	return segments
+	return segments, skippedOne
+}
+
+func anthropicMessageCount(root map[string]any) int {
+	if root == nil {
+		return 0
+	}
+	if messages, ok := root["messages"].([]any); ok {
+		return len(messages)
+	}
+	return 0
+}
+
+func logSecurityMonitorSkipRejected(req Request, officialClaudeCode, userFrameOK bool, rejectReason string, systemChars, envChars, messageCount int) {
+	LogInfo(EventSecurityMonitorSkipRejected, mergeLogFields(requestLogFields(req), map[string]any{
+		"official_claude_code": officialClaudeCode,
+		"user_frame_ok":        userFrameOK,
+		"reject_reason":        rejectReason,
+		"system_chars":         systemChars,
+		"env_chars":            envChars,
+		"message_count":        messageCount,
+	}))
 }
 
 func anthropicSystemTexts(value any) []string {
