@@ -33,7 +33,7 @@ func TestPromptAuditLogAllowlistAndErrorsDoNotLeakCanarySecrets(t *testing.T) {
 	beforeUnknown := output.Len()
 	LogWarn("prompt_audit.typo_event", map[string]any{"status": "failed"})
 	require.Equal(t, beforeUnknown, output.Len(), "events outside the stable dictionary must not be emitted")
-	require.Len(t, knownLogEvents, 28)
+	require.Len(t, knownLogEvents, 29)
 
 	_, err := NormalizeBaseURL("https://guard.example.test/path?token=" + canary)
 	require.Error(t, err)
@@ -63,4 +63,38 @@ func TestPromptGuardFailureLogUsesCompleteAllowlistedContextAndNoSideEffects(t *
 	require.Equal(t, false, entry["upstream_dispatched"])
 	require.Equal(t, false, entry["billing_preconsumed"])
 	require.EqualValues(t, 25, entry["latency_ms"])
+}
+
+func TestSecurityMonitorSkipRejectedDiagnosticLogEmitsSafeMetadataOnly(t *testing.T) {
+	const canary = "CANARY_SECRET_PROMPT_TEXT_DO_NOT_LOG"
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	tampered := claudeCodeSecurityMonitorPromptPrefix + "\n\n" + canary + "\n## Threat Model\n"
+	body, err := json.Marshal(map[string]any{
+		"model":    "claude-opus-5-5",
+		"system":   []map[string]any{{"type": "text", "text": tampered}},
+		"messages": []map[string]any{{"role": "user", "content": "normal chat"}},
+	})
+	require.NoError(t, err)
+
+	_, err = ExtractPromptSnapshot(Request{
+		RequestID:                "req-monitor-diag",
+		Protocol:                 "anthropic_messages",
+		Body:                     body,
+		OfficialClaudeCodeClient: true,
+	})
+	require.NoError(t, err)
+	require.NotContains(t, output.String(), canary)
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal(output.Bytes(), &entry))
+	require.Equal(t, EventSecurityMonitorSkipRejected, entry["msg"])
+	require.Equal(t, "req-monitor-diag", entry["request_id"])
+	require.Equal(t, "user_frame_mismatch", entry["reject_reason"])
+	require.Equal(t, true, entry["official_claude_code"])
+	require.Equal(t, false, entry["user_frame_ok"])
+	require.EqualValues(t, 1, entry["message_count"])
 }

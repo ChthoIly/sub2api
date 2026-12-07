@@ -36,6 +36,7 @@ const (
 	EventEventsDeleted        = "prompt_audit.events_deleted"
 	EventDeletePreviewed      = "prompt_audit.events_delete_previewed"
 	EventEventsFilterDeleted  = "prompt_audit.events_filter_deleted"
+	EventSecurityMonitorSkipRejected = "prompt_audit.security_monitor_skip_rejected"
 )
 
 var knownLogEvents = map[string]struct{}{
@@ -46,6 +47,7 @@ var knownLogEvents = map[string]struct{}{
 	EventChunkStarted: {}, EventChunkCompleted: {}, EventChunkFailed: {}, EventChunksAggregated: {},
 	EventEvaluationStarted: {}, EventGuardAllowed: {}, EventGuardBlocked: {}, EventGuardFailed: {}, EventResultRecordFailed: {},
 	EventEventDeleted: {}, EventEventsDeleted: {}, EventDeletePreviewed: {}, EventEventsFilterDeleted: {},
+	EventSecurityMonitorSkipRejected: {},
 }
 
 var allowedLogFields = map[string]struct{}{
@@ -57,6 +59,8 @@ var allowedLogFields = map[string]struct{}{
 	"queue_length": {}, "queue_capacity": {}, "stage": {}, "upstream_dispatched": {},
 	"billing_preconsumed": {}, "worker_id": {}, "reclaimed_total": {}, "attempts": {},
 	"max_attempts": {}, "claim_version": {}, "http_status": {}, "retryable": {}, "cache_hit": {},
+	"reject_reason": {}, "official_claude_code": {}, "user_frame_ok": {},
+	"system_chars": {}, "env_chars": {}, "message_count": {},
 }
 
 func LogInfo(event string, fields map[string]any) {
@@ -86,7 +90,7 @@ func safeAttrs(fields map[string]any) []slog.Attr {
 			continue
 		}
 		if text, ok := value.(string); ok {
-			if key == "error_kind" || key == "error_code" {
+			if key == "error_kind" || key == "error_code" || key == "reject_reason" {
 				value = stableErrorCode(text)
 			} else {
 				value = TrimRunes(strings.TrimSpace(text), 256)
