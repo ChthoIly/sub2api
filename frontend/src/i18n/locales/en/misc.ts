@@ -126,6 +126,8 @@ export default {
       revoked: 'Revoked'
     },
     usage: 'Usage',
+    upstreamUsage: 'Upstream usage',
+    upstreamUsageHint: 'Source account 5h / 7d windows',
     expires: 'Expires',
     noExpiration: 'No expiration',
     unlimited: 'Unlimited',

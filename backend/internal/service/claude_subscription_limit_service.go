@@ -603,6 +603,64 @@ func claudeWindowConfig(cfg *ClaudeSubscriptionGroupConfig, windowType string) (
 	return cfg.SevenDayCapPercent, cfg.SevenDayShareCount, cfg.SevenDayOffsetUSD
 }
 
+// ListGroupUpstreamUsage returns only the passive 5h / 7d utilization snapshots
+// for groups that resolve to exactly one supported Anthropic source account.
+// No account identifiers or contact details are exposed.
+func (s *ClaudeSubscriptionLimitService) ListGroupUpstreamUsage(ctx context.Context, groupIDs []int64) ([]SubscriptionUpstreamUsage, error) {
+	out := make([]SubscriptionUpstreamUsage, 0)
+	if s == nil || s.repo == nil || len(groupIDs) == 0 {
+		return out, nil
+	}
+
+	uniqueGroupIDs := make([]int64, 0, len(groupIDs))
+	seen := make(map[int64]struct{}, len(groupIDs))
+	for _, groupID := range groupIDs {
+		if groupID <= 0 {
+			continue
+		}
+		if _, ok := seen[groupID]; ok {
+			continue
+		}
+		seen[groupID] = struct{}{}
+		uniqueGroupIDs = append(uniqueGroupIDs, groupID)
+	}
+	if len(uniqueGroupIDs) == 0 {
+		return out, nil
+	}
+
+	boundByGroup, err := s.repo.ListBoundAccountsByGroupIDs(ctx, uniqueGroupIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, groupID := range uniqueGroupIDs {
+		status, _, source, _ := resolveGroupSourceAccount(boundByGroup[groupID])
+		if status != ClaudeSubscriptionSourceStatusOK || source == nil {
+			continue
+		}
+		if source.FiveHourUtilizationPercent == nil && source.SevenDayUtilizationPercent == nil {
+			continue
+		}
+
+		item := SubscriptionUpstreamUsage{GroupID: groupID}
+		if source.FiveHourUtilizationPercent != nil {
+			item.FiveHour = &SubscriptionUpstreamUsageWindow{
+				UtilizationPercent: *source.FiveHourUtilizationPercent,
+				ResetsAt:           source.FiveHourResetsAt,
+			}
+		}
+		if source.SevenDayUtilizationPercent != nil {
+			item.SevenDay = &SubscriptionUpstreamUsageWindow{
+				UtilizationPercent: *source.SevenDayUtilizationPercent,
+				ResetsAt:           source.SevenDayResetsAt,
+			}
+		}
+		out = append(out, item)
+	}
+
+	return out, nil
+}
+
 func (s *ClaudeSubscriptionLimitService) GetOverview(ctx context.Context) (*ClaudeSubscriptionLimitOverview, error) {
 	if err := s.repo.EnsureGroupConfigs(ctx); err != nil {
 		return nil, err

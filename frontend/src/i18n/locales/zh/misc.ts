@@ -123,6 +123,8 @@ export default {
       revoked: '已撤销'
     },
     usage: '用量',
+    upstreamUsage: '上游账号用量',
+    upstreamUsageHint: '来源账号 5h / 7d 窗口',
     expires: '到期时间',
     noExpiration: '无到期时间',
     unlimited: '无限制',

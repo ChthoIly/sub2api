@@ -79,6 +79,21 @@ type ClaudeSubscriptionBoundAccountDetail struct {
 	SevenDayResetsAt           *time.Time
 }
 
+// SubscriptionUpstreamUsageWindow is the safe, user-facing snapshot of one
+// source-account usage window. It intentionally contains no account identity.
+type SubscriptionUpstreamUsageWindow struct {
+	UtilizationPercent float64    `json:"utilization_percent"`
+	ResetsAt           *time.Time `json:"resets_at"`
+}
+
+// SubscriptionUpstreamUsage groups a subscription group's upstream source-account
+// 5h / 7d utilization snapshots.
+type SubscriptionUpstreamUsage struct {
+	GroupID  int64                            `json:"group_id"`
+	FiveHour *SubscriptionUpstreamUsageWindow `json:"five_hour"`
+	SevenDay *SubscriptionUpstreamUsageWindow `json:"seven_day"`
+}
+
 // ClaudeSubscriptionQuotaCycle tracks one source-account usage window.
 type ClaudeSubscriptionQuotaCycle struct {
 	ID                     int64      `json:"id"`
