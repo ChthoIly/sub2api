@@ -607,6 +607,47 @@ func TestClaudeGetOverviewResolvesPerGroupSourcesAndWarnings(t *testing.T) {
 	require.NotEmpty(t, g4.SourceWarning)
 }
 
+func TestClaudeSubscriptionLimitServiceListGroupUpstreamUsage(t *testing.T) {
+	repo := newClaudeLimitRepoStub()
+	fiveHour := 7.0
+	sevenDay := 78.0
+	reset5h := time.Unix(1_800_100_000, 0).UTC()
+	reset7d := time.Unix(1_800_500_000, 0).UTC()
+	repo.boundByGroup[1] = []ClaudeSubscriptionBoundAccountDetail{{
+		ClaudeSubscriptionBoundAccount: ClaudeSubscriptionBoundAccount{
+			ID:       11,
+			Name:     "source",
+			Email:    "source@example.com",
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeOAuth,
+			Status:   StatusActive,
+		},
+		FiveHourUtilizationPercent: &fiveHour,
+		SevenDayUtilizationPercent: &sevenDay,
+		FiveHourResetsAt:           &reset5h,
+		SevenDayResetsAt:           &reset7d,
+	}}
+	repo.boundByGroup[2] = []ClaudeSubscriptionBoundAccountDetail{
+		{ClaudeSubscriptionBoundAccount: ClaudeSubscriptionBoundAccount{ID: 21, Platform: PlatformAnthropic, Type: AccountTypeOAuth}},
+		{ClaudeSubscriptionBoundAccount: ClaudeSubscriptionBoundAccount{ID: 22, Platform: PlatformAnthropic, Type: AccountTypeOAuth}},
+	}
+	repo.boundByGroup[3] = []ClaudeSubscriptionBoundAccountDetail{
+		{ClaudeSubscriptionBoundAccount: ClaudeSubscriptionBoundAccount{ID: 31, Platform: PlatformAnthropic, Type: AccountTypeOAuth}},
+	}
+
+	svc := &ClaudeSubscriptionLimitService{repo: repo}
+	got, err := svc.ListGroupUpstreamUsage(context.Background(), []int64{1, 1, 2, 3, 0})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, int64(1), got[0].GroupID)
+	require.NotNil(t, got[0].FiveHour)
+	require.InDelta(t, 7, got[0].FiveHour.UtilizationPercent, 1e-9)
+	require.Equal(t, reset5h, *got[0].FiveHour.ResetsAt)
+	require.NotNil(t, got[0].SevenDay)
+	require.InDelta(t, 78, got[0].SevenDay.UtilizationPercent, 1e-9)
+	require.Equal(t, reset7d, *got[0].SevenDay.ResetsAt)
+}
+
 func TestClaudePassiveQuotaSamplesUsesHeadersAndWindowResets(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	end5h := now.Add(2 * time.Hour)

@@ -34,13 +34,18 @@ type SubscriptionProgressInfo struct {
 
 // SubscriptionHandler handles user subscription operations
 type SubscriptionHandler struct {
-	subscriptionService *service.SubscriptionService
+	subscriptionService  *service.SubscriptionService
+	upstreamUsageService *service.ClaudeSubscriptionLimitService
 }
 
 // NewSubscriptionHandler creates a new user subscription handler
-func NewSubscriptionHandler(subscriptionService *service.SubscriptionService) *SubscriptionHandler {
+func NewSubscriptionHandler(
+	subscriptionService *service.SubscriptionService,
+	upstreamUsageService *service.ClaudeSubscriptionLimitService,
+) *SubscriptionHandler {
 	return &SubscriptionHandler{
-		subscriptionService: subscriptionService,
+		subscriptionService:  subscriptionService,
+		upstreamUsageService: upstreamUsageService,
 	}
 }
 
@@ -86,6 +91,49 @@ func (h *SubscriptionHandler) GetActive(c *gin.Context) {
 		out = append(out, *dto.UserSubscriptionFromService(&subscriptions[i]).Localized(c.GetHeader("Accept-Language")))
 	}
 	response.Success(c, out)
+}
+
+// GetUpstreamUsage handles listing the current user's upstream source-account
+// 5h / 7d usage snapshots. Only percentages and reset times are returned.
+// GET /api/v1/subscriptions/upstream-usage
+func (h *SubscriptionHandler) GetUpstreamUsage(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not found in context")
+		return
+	}
+
+	if h.upstreamUsageService == nil {
+		response.Success(c, []service.SubscriptionUpstreamUsage{})
+		return
+	}
+
+	subscriptions, err := h.subscriptionService.ListActiveUserSubscriptions(c.Request.Context(), subject.UserID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	groupIDs := make([]int64, 0, len(subscriptions))
+	seen := make(map[int64]struct{}, len(subscriptions))
+	for i := range subscriptions {
+		groupID := subscriptions[i].GroupID
+		if groupID <= 0 {
+			continue
+		}
+		if _, ok := seen[groupID]; ok {
+			continue
+		}
+		seen[groupID] = struct{}{}
+		groupIDs = append(groupIDs, groupID)
+	}
+
+	usage, err := h.upstreamUsageService.ListGroupUpstreamUsage(c.Request.Context(), groupIDs)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, usage)
 }
 
 // GetProgress handles getting subscription progress for current user
