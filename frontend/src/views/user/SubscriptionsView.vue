@@ -100,6 +100,30 @@
               }}</span>
             </div>
 
+            <!-- Upstream source-account usage (5h / 7d) -->
+            <div
+              v-if="subscription.status === 'active' && upstreamUsageFor(subscription)"
+              data-test="upstream-usage"
+              class="space-y-2 rounded-xl border border-gray-100 bg-gray-50/80 p-3 dark:border-dark-700 dark:bg-dark-900/40"
+            >
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                  {{ t('userSubscriptions.upstreamUsage') }}
+                </span>
+                <span class="text-[10px] text-gray-400 dark:text-dark-400">
+                  {{ t('userSubscriptions.upstreamUsageHint') }}
+                </span>
+              </div>
+              <UsageProgressBar
+                v-for="window in upstreamWindowsFor(subscription)"
+                :key="window.key"
+                :label="window.key"
+                :utilization="window.utilization"
+                :resets-at="window.resetsAt"
+                :color="window.color"
+              />
+            </div>
+
             <!-- Five-hour Usage -->
             <div v-if="subscription.group?.five_hour_limit_usd" class="space-y-2">
               <div class="flex items-center justify-between">
@@ -293,10 +317,11 @@ import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
-import subscriptionsAPI from '@/api/subscriptions'
+import subscriptionsAPI, { type SubscriptionUpstreamUsage } from '@/api/subscriptions'
 import type { UserSubscription } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
+import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
 import { formatDateTimeToMinute } from '@/utils/format'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
 import { platformBorderClass, platformBadgeClass, platformButtonClass, platformLabel } from '@/utils/platformColors'
@@ -322,6 +347,7 @@ const router = useRouter()
 const appStore = useAppStore()
 
 const subscriptions = ref<UserSubscription[]>([])
+const upstreamUsageByGroup = ref<Record<number, SubscriptionUpstreamUsage>>({})
 const loading = ref(true)
 
 function subscriptionHasPeakRate(subscription: UserSubscription): boolean {
@@ -341,6 +367,53 @@ async function loadSubscriptions() {
     appStore.showError(t('userSubscriptions.failedToLoad'))
   } finally {
     loading.value = false
+  }
+}
+
+interface UpstreamWindowView {
+  key: '5h' | '7d'
+  utilization: number
+  resetsAt: string | null
+  color: 'indigo' | 'emerald'
+}
+
+function upstreamWindowsFor(subscription: UserSubscription): UpstreamWindowView[] {
+  const usage = upstreamUsageFor(subscription)
+  if (!usage) return []
+
+  const windows: UpstreamWindowView[] = []
+  if (usage.five_hour) {
+    windows.push({
+      key: '5h',
+      utilization: usage.five_hour.utilization_percent,
+      resetsAt: usage.five_hour.resets_at,
+      color: 'indigo'
+    })
+  }
+  if (usage.seven_day) {
+    windows.push({
+      key: '7d',
+      utilization: usage.seven_day.utilization_percent,
+      resetsAt: usage.seven_day.resets_at,
+      color: 'emerald'
+    })
+  }
+  return windows
+}
+
+function upstreamUsageFor(subscription: UserSubscription): SubscriptionUpstreamUsage | null {
+  return upstreamUsageByGroup.value[subscription.group_id] || null
+}
+
+async function loadUpstreamUsage() {
+  try {
+    const usage = await subscriptionsAPI.getUpstreamUsage()
+    upstreamUsageByGroup.value = Object.fromEntries(
+      usage.map((item) => [item.group_id, item])
+    )
+  } catch (error) {
+    // Upstream snapshots are supplemental; keep the subscription page usable if they fail.
+    console.error('Failed to load upstream usage:', error)
   }
 }
 
@@ -431,5 +504,6 @@ function formatResetTime(windowStart: string | null, windowHours: number): strin
 
 onMounted(() => {
   loadSubscriptions()
+  loadUpstreamUsage()
 })
 </script>
